@@ -186,7 +186,7 @@ def usage_groups(obj) -> list[dict]:
     return groups
 
 
-MODEL_VARIANTS = ("neon", "carbon", "argon", "hydrogen", "orchestrator", "flash", "opus", "sonnet", "gpt-oss")
+MODEL_VARIANTS = ("neon", "carbon", "argon", "helium", "hydrogen", "orchestrator", "flash", "opus", "sonnet", "gpt-oss")
 
 # Exact model IDs tried in order for each tier. Every candidate still has to pass
 # the quota-group check in choose_model.
@@ -530,4 +530,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # Subscription-only CLI: never pass an inherited Gemini API key to agy.
+    os.environ.pop("GEMINI_API_KEY", None)
     raise SystemExit(main())
