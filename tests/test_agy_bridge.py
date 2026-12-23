@@ -2,6 +2,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -20,6 +22,7 @@ MODELS = [
     {"id": "gemini-4-carbon-medium", "name": "Gemini 4 Carbon (Medium)"},
     {"id": "gemini-4-carbon-low", "name": "Gemini 4 Carbon (Low)"},
     {"id": "gemini-4-argon-high", "name": "Gemini 4 Argon (High)"},
+    {"id": "gemini-helium-high", "name": "Gemini Helium (High)"},
     {"id": "gemini-4-hydrogen-high", "name": "Gemini 4 Hydrogen (High)"},
     {"id": "gemini-pro-orchestrator", "name": "Orchestrator (Carbon)"},
     {"id": "gemini-3.8-flash-high", "name": "Gemini 3.8 Flash (High)"},
@@ -33,7 +36,7 @@ def group(name, description, remaining):
     return {"name": name, "description": description, "buckets": [{"remaining_fraction": remaining}]}
 
 
-GEMINI_DESC = "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Argon, Gemini 4 Hydrogen, Orchestrator (Neon), Orchestrator (Carbon), Orchestrator (Argon), Gemini 3.8 Flash"
+GEMINI_DESC = "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Argon, Gemini Helium, Gemini 4 Hydrogen, Orchestrator (Neon), Orchestrator (Carbon), Orchestrator (Argon), Gemini 3.8 Flash"
 GROUPS = [
     group("Gemini Models", GEMINI_DESC, 0.4),
     group("Claude and GPT models", "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5, GPT-OSS 120B", 0.7),
@@ -128,6 +131,10 @@ class RoutingTests(unittest.TestCase):
         groups = [group("Gemini Models", "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 3.8 Flash", 0.5)]
         self.assertEqual(bridge.choose_model(MODELS, groups, "standard", "gemini-4-neon-high")["group"]["name"], "Gemini Models")
 
+    def test_helium_resolves_when_gemini_quota_is_split(self):
+        groups = [group("Neon", "Models within this group: Gemini Neon", 0.5), group("Helium", "Models within this group: Gemini Helium", 0.5)]
+        self.assertEqual(bridge.choose_model(MODELS, groups, "standard", "gemini-helium-high")["group"]["name"], "Helium")
+
     def test_explicit_model_needs_usable_quota(self):
         groups = [group("Gemini Models", GEMINI_DESC, 0), GROUPS[1]]
         with self.assertRaisesRegex(bridge.BridgeError, "no known group"):
@@ -197,6 +204,15 @@ class SafetyTests(unittest.TestCase):
                 with patch.dict(os.environ, {"GEMINI_API_KEY": "secret"}):
                     with self.assertRaises(bridge.BridgeError):
                         bridge.billing_guard()
+
+    def test_cli_drops_gemini_key_but_keeps_other_api_guards(self):
+        # GOOGLE_API_KEY makes the billing guard stop before any agy call.
+        env = {key: value for key, value in os.environ.items() if key not in bridge.FORBIDDEN_ENV}
+        env.update({"GEMINI_API_KEY": "dummy", "GOOGLE_API_KEY": "dummy"})
+        result = subprocess.run([sys.executable, str(BRIDGE_PATH), "doctor"], env=env, capture_output=True, text=True, timeout=30)
+        error = json.loads(result.stdout)["error"]
+        self.assertIn("GOOGLE_API_KEY", error)
+        self.assertNotIn("GEMINI_API_KEY", error)
 
     def test_child_result_denial_timeout_and_empty_response_fail(self):
         self.assertEqual(bridge.parse_child_result('{"status":"SUCCESS","response":"ok"}', "permission denied", 0, False)[0], "FAILED_DENIAL")
